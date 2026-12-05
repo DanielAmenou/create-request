@@ -4,9 +4,9 @@ import create, { createApi } from "../../src/index.js";
 import { asError, json, stub, unexpected } from "../utils/helpers.js";
 
 describe("URLs", () => {
-  it("keeps absolute URLs untouched, including credentials, ports and encoded characters", async () => {
+  it("keeps absolute URLs untouched, including ports and encoded characters", async () => {
     const { fetch, calls } = stub();
-    const url = "https://user:pw@api.example:8443/v1/items%20list?x=%2F#frag";
+    const url = "https://api.example:8443/v1/items%20list?x=%2F#frag";
     await create.get(url).withFetch(fetch).getResponse();
     assert.equal(calls[0]!.url, url);
   });

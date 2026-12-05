@@ -27,7 +27,7 @@ import type {
   RetryConfig,
   RetryContext,
 } from "./types.js";
-import { type Deadline, MAX_DELAY, abortError, anySignal, readCapped, readCookie, release, retryAfter, sameOrigin, sleep, validUrl } from "./utils.js";
+import { type Deadline, MAX_DELAY, abortError, anySignal, readCapped, readCookie, release, retryAfter, sameOrigin, sleep, urlError } from "./utils.js";
 
 /**
  * Everything a request remembers between `create.get(url)` and `getResponse()`.
@@ -515,7 +515,8 @@ export class HttpRequest<M extends Method = Method, T = unknown> {
       try {
         const result = await interceptor(error, this);
         if (result instanceof ResponseWrapper) return await read(result as ResponseWrapper<T>);
-        if (result) error = result;
+        // Rethrown so the catch below handles it: a RequestError replaces the error, any other value becomes an INTERCEPTOR error.
+        if (result) throw result;
       } catch (e) {
         // eslint-disable-next-line @typescript-eslint/no-misused-spread -- copies the error's context fields on purpose
         error = e instanceof RequestError ? e : this._fail(`Error interceptor failed: ${messageOf(e)}`, "INTERCEPTOR", { ...error, cause: e });
@@ -563,7 +564,8 @@ export class HttpRequest<M extends Method = Method, T = unknown> {
     let deadline: Deadline | undefined;
     let signal = config.signal;
     if (!response) {
-      if (!validUrl(config.url)) throw fail(`Invalid URL: "${config.url}"`, "VALIDATION");
+      const invalid = urlError(config.url);
+      if (invalid) throw fail(invalid, "VALIDATION");
       try {
         this._csrf(config);
       } catch (e) {
@@ -577,6 +579,9 @@ export class HttpRequest<M extends Method = Method, T = unknown> {
       if (o.timeout) {
         const controller = new AbortController();
         deadline = { ms: o.timeout, controller, timer: setTimeout(() => controller.abort(), o.timeout) };
+        // Unreferenced (Node.js, Bun): a response whose body is never read must not keep the process alive until the
+        // timeout. While the response or its body is pending, the socket keeps the loop alive, so the timer still fires.
+        (Object(deadline.timer) as { unref?: () => void }).unref?.();
       }
       const { url, ...init } = config;
       init.signal = signal = anySignal([config.signal, deadline?.controller.signal]);
@@ -603,21 +608,20 @@ export class HttpRequest<M extends Method = Method, T = unknown> {
     // The deadline keeps running until the body has been read (or handed over by getBody()) — unless there is none.
     if (!response.body) clearTimeout(deadline?.timer);
     const arm = (wrapper: ResponseWrapper<T>): ResponseWrapper<T> => {
+      // A wrapper built in an interceptor (`new ResponseWrapper(response)`) reports this request's URL and method.
+      if (!wrapper.url) Object.assign(wrapper, { url: config.url, method });
       wrapper._timeout ??= deadline;
       wrapper._signal ??= signal;
       wrapper._gqlThrow ??= o.gqlThrow;
+      // A replacement may reuse or pipe the fetched body, so the deadline keeps running and that body is released only
+      // once the replacement has been read (by then a reused stream is closed and a piped one is locked).
+      if (wrapper.raw !== response) wrapper._drop ??= response.body;
       return wrapper;
     };
     let wrapped = arm(new ResponseWrapper<T>(response, config.url, method));
     for (const interceptor of o.res) {
       try {
-        const result = (await interceptor(wrapped, this)) as ResponseWrapper<T> | undefined;
-        if (result && result.raw !== response) {
-          // The fetched response is being replaced: its deadline no longer applies and its body will never be read.
-          clearTimeout(deadline?.timer);
-          release(response.body);
-        }
-        wrapped = arm(result ?? wrapped);
+        wrapped = arm(((await interceptor(wrapped, this)) as ResponseWrapper<T> | undefined) ?? wrapped);
       } catch (e) {
         clearTimeout(deadline?.timer);
         throw fail(`Response interceptor failed: ${messageOf(e)}`, "INTERCEPTOR", { status: wrapped.status, response: wrapped.raw, cause: e });

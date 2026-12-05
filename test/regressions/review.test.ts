@@ -122,13 +122,14 @@ describe("v2 review findings", () => {
       .withFetch(stub(status(204)).fetch)
       .getResponse();
     assert.equal(activeTimers(), before, "no timer left behind");
-    // A response with an unread body keeps its deadline (the body read is still covered) until it is read.
+    // A response with an unread body keeps its deadline (the body read is still covered), but the timer is unreferenced,
+    // so it does not keep Node.js alive when the body is never read (covered in test/regressions/probes.test.ts).
     const response = await create
       .get("/x")
       .withTimeout(60_000)
       .withFetch(stub(json({})).fetch)
       .getResponse();
-    assert.equal(activeTimers(), before + 1);
+    assert.equal(activeTimers(), before);
     await response.getJson();
     assert.equal(activeTimers(), before);
   });
@@ -282,18 +283,25 @@ describe("v2 review findings", () => {
       .then(unexpected, asError);
     assert.equal(rewrapped.code, "GRAPHQL");
 
-    const before = activeTimers();
-    const replacement = await create
-      .get("/outer")
-      .withTimeout(60_000)
-      .withResponseInterceptor(() => create.get("/inner").withTimeout(20).withFetch(stalled()).getResponse())
-      .withFetch(stub(json({ outer: true })).fetch)
-      .getResponse();
-    assert.equal(replacement.url, "/inner");
-    const replaced = await replacement.getJson().then(unexpected, asError);
-    assert.equal(replaced.code, "TIMEOUT", "the replacement's own 20ms deadline applies to it");
-    assert.equal(replaced.message, "Request timed out after 20ms");
-    assert.equal(activeTimers(), before, "the discarded response's 60s deadline was cleared");
+    // The stubs hold no socket and the deadlines are unreferenced: without this the event loop would empty while the
+    // inner body stalls, and node:test would add a keep-alive timer of its own to the count.
+    const keepAlive = setTimeout(() => undefined, 5000);
+    try {
+      const before = activeTimers();
+      const replacement = await create
+        .get("/outer")
+        .withTimeout(60_000)
+        .withResponseInterceptor(() => create.get("/inner").withTimeout(20).withFetch(stalled()).getResponse())
+        .withFetch(stub(json({ outer: true })).fetch)
+        .getResponse();
+      assert.equal(replacement.url, "/inner");
+      const replaced = await replacement.getJson().then(unexpected, asError);
+      assert.equal(replaced.code, "TIMEOUT", "the replacement's own 20ms deadline applies to it");
+      assert.equal(replaced.message, "Request timed out after 20ms");
+      assert.equal(activeTimers(), before, "the discarded response's 60s deadline does not keep the process alive");
+    } finally {
+      clearTimeout(keepAlive);
+    }
   });
 
   it("R11 — a superseded error response is cancelled before the retry, and a replaced response before the interceptor result is used", async () => {

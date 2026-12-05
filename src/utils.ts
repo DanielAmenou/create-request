@@ -75,13 +75,19 @@ export const readCapped = async (body: ReadableStream<Uint8Array> | null, max: n
   }
 };
 
-/** Whether `url` is well-formed: non-empty, and parseable when absolute. Relative URLs are always accepted. */
-export const validUrl = (url: string): boolean => {
+/**
+ * Why `url` cannot be fetched, or `undefined` when it is well-formed: non-empty, parseable when absolute, and without
+ * credentials (every runtime refuses `https://user:pass@host`; the message leaves the URL out, so the password is not
+ * logged). Relative URLs are always accepted.
+ */
+export const urlError = (url: string): string | undefined => {
+  let parsed: URL | undefined;
   try {
-    return !!url.trim() && !!new URL(url, "http://_");
+    parsed = url.trim() ? new URL(url, "http://_") : undefined;
   } catch {
-    return false;
+    /* not parseable */
   }
+  return !parsed ? `Invalid URL: "${url}"` : parsed.username || parsed.password ? "Invalid URL: credentials are not allowed, use withBasicAuth()" : undefined;
 };
 
 /**

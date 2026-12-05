@@ -1,7 +1,7 @@
 import { RequestError, type RequestErrorOptions, messageOf } from "./error.js";
 import { type StandardSchemaV1, isSchema } from "./schema.js";
 import type { Method, RequestErrorCode } from "./types.js";
-import { type Deadline, abortError } from "./utils.js";
+import { type Deadline, abortError, release } from "./utils.js";
 
 /**
  * A successful response. Exposes the status line and headers, and reads the body in the format you
@@ -28,6 +28,8 @@ export class ResponseWrapper<T = unknown> {
   declare _timeout?: Deadline | undefined;
   /** @internal */
   declare _signal?: AbortSignal | undefined;
+  /** @internal The fetched body this wrapper replaced (a response interceptor returned it), released once this one has been read. */
+  declare _drop?: ReadableStream | null | undefined;
 
   /** The underlying `Response`. Read its body through this wrapper's methods, or take it over with `getBody()`. */
   declare readonly raw: Response;
@@ -81,6 +83,7 @@ export class ResponseWrapper<T = unknown> {
       this._bin = this.raw.arrayBuffer().then(
         buffer => {
           clearTimeout(this._timeout?.timer);
+          release(this._drop);
           return buffer;
         },
         (e: unknown) => {

@@ -11,3 +11,13 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: ci
+  # devDependencies only: the package has no runtime dependencies. One grouped pull request a week.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      dev-dependencies:
+        patterns: ["*"]
+    commit-message:
+      prefix: chore

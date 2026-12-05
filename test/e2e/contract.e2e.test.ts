@@ -257,7 +257,7 @@ describe("e2e: the public contract over real HTTP", { timeout: 30_000 }, () => {
         (error: unknown) =>
           error instanceof RequestError && error.code === "VALIDATION" && error.message.startsWith("Body is not JSON-serializable: ") && error.cause instanceof TypeError
       );
-      assert.throws(() => api.post("/json").withBody({ big: 10n }), { code: "VALIDATION" });
+      assert.throws(() => api.post("/json").withBody({ count: 10n }), { code: "VALIDATION" });
       assert.throws(() => createApi().withTimeout(-1), { code: "VALIDATION", url: "" });
       assert.equal(server.requests.length, 0);
     });

@@ -10,8 +10,6 @@ export default defineConfig({
   sourcemap: false,
   minify: false,
   clean: true,
-  publint: true,
-  attw: { profile: "node16" },
   exports: false,
   outputOptions: {
     exports: "named",

@@ -19,7 +19,7 @@ const users = await create
 ```
 
 Retries, timeouts, interceptors and schema validation are built in. It has no dependencies, is
-under 5 KB min+gzip, and runs in browsers and Node.js 22+.
+5 KB min+gzip, and runs in browsers and Node.js 22+.
 
 ## Table of contents
 
@@ -210,16 +210,16 @@ const [page1, page2] = await Promise.all([
 Every rejection is a `RequestError`. Check it with `isRequestError(error)` (or `instanceof`) and
 switch on `code`:
 
-| `code`          | When                                                                                                                                                      | Also set                                                                                          |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `"HTTP"`        | The server answered with a non-2xx status (a 3xx under `withRedirect("manual")` and an opaque response under `withMode("no-cors")` resolve instead)       | `status`, `response`, `body`, `data`                                                              |
-| `"NETWORK"`     | `fetch` itself failed: DNS, connection refused, CORS, offline                                                                                             | `cause` (the error `fetch` threw)                                                                 |
-| `"TIMEOUT"`     | `withTimeout()` fired, or a signal from `AbortSignal.timeout()` aborted                                                                                   | `cause`; plus `status`, `response` when it fired while the body was being read                    |
-| `"ABORTED"`     | A signal passed with `withSignal()` / `withAbortController()` aborted                                                                                     | `cause` (the abort reason); plus `status`, `response` when it fired while the body was being read |
-| `"PARSE"`       | The body could not be read or parsed, or a `getData` selector threw                                                                                       | `status`, `response`, `cause`, `body` (for invalid JSON)                                          |
-| `"VALIDATION"`  | The response failed the schema, or the request could not be built (empty or unparsable absolute URL, invalid header name or value, non-serialisable body) | `issues`, `body`, `status`, `response` for schema failures; `cause` for a rejected header or body |
-| `"INTERCEPTOR"` | An interceptor or a callback (retry, CSRF token) threw; a `RequestError` thrown by an error interceptor is kept as-is                                     | `cause`; plus `status`, `response` (and `body`) when a response existed                           |
-| `"GRAPHQL"`     | The GraphQL response had `errors` and `throwOnError` was on                                                                                               | `status`, `response`, `body`, `data`                                                              |
+| `code`          | When                                                                                                                                                                              | Also set                                                                                          |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `"HTTP"`        | The server answered with a non-2xx status (a 3xx under `withRedirect("manual")` and an opaque response under `withMode("no-cors")` resolve instead)                               | `status`, `response`, `body`, `data`                                                              |
+| `"NETWORK"`     | `fetch` itself failed: DNS, connection refused, CORS, offline                                                                                                                     | `cause` (the error `fetch` threw)                                                                 |
+| `"TIMEOUT"`     | `withTimeout()` fired, or a signal from `AbortSignal.timeout()` aborted                                                                                                           | `cause`; plus `status`, `response` when it fired while the body was being read                    |
+| `"ABORTED"`     | A signal passed with `withSignal()` / `withAbortController()` aborted                                                                                                             | `cause` (the abort reason); plus `status`, `response` when it fired while the body was being read |
+| `"PARSE"`       | The body could not be read or parsed, or a `getData` selector threw                                                                                                               | `status`, `response`, `cause`, `body` (for invalid JSON)                                          |
+| `"VALIDATION"`  | The response failed the schema, or the request could not be built (empty or unparsable absolute URL, credentials in the URL, invalid header name or value, non-serialisable body) | `issues`, `body`, `status`, `response` for schema failures; `cause` for a rejected header or body |
+| `"INTERCEPTOR"` | An interceptor or a callback (retry, CSRF token) threw, or an error interceptor returned something other than a `RequestError` or a `ResponseWrapper`                             | `cause`; plus `status`, `response` (and `body`) when a response existed                           |
+| `"GRAPHQL"`     | The GraphQL response had `errors` and `throwOnError` was on                                                                                                                       | `status`, `response`, `body`, `data`                                                              |
 
 `url` and `method` are always set. `data` is `body` parsed as JSON (the shape most APIs use for
 error details) and never throws. On `"HTTP"` errors, `body` holds at most 1 MB: a response that
@@ -353,10 +353,11 @@ useQuery({
 ```
 
 The timeout covers the whole exchange (waiting for the response _and_ reading its body) and
-starts after request interceptors ran. Taking the stream with `getBody()` ends it. A signal
-created with `AbortSignal.timeout()` is reported as `"TIMEOUT"` too (but, unlike `withTimeout()`,
-is not retried, because the signal stays aborted); any other abort is `"ABORTED"`. A request
-whose signal is already aborted fails before anything is sent.
+starts after request interceptors ran. Taking the stream with `getBody()` ends it. In Node.js the
+timer does not keep the process alive. A signal created with `AbortSignal.timeout()` is reported as
+`"TIMEOUT"` too (but, unlike `withTimeout()`, is not retried, because the signal stays aborted);
+any other abort is `"ABORTED"`. A request whose signal is already aborted fails before anything
+is sent.
 
 ## Interceptors
 
@@ -392,8 +393,10 @@ interceptors ran. A `Response` returned by a request interceptor skips the netwo
 remaining request interceptors, URL/header validation and the CSRF header), but its status is
 checked and response interceptors run like for a fetched one; `withTimeout()` does not apply to
 it. A request or response interceptor that throws fails the request with code `"INTERCEPTOR"`;
-an error interceptor that throws replaces the error with an `"INTERCEPTOR"` one (a thrown
-`RequestError` is kept as-is).
+an error interceptor that throws, or returns anything but a `RequestError` or a `ResponseWrapper`,
+replaces the error with an `"INTERCEPTOR"` one (a thrown `RequestError` is kept as-is). A
+response interceptor may return a `ResponseWrapper` that reuses or pipes `response.raw.body`; the
+timeout still applies while it is read.
 
 Error interceptors also see failures while `getJson()`, `getText()` and the other readers read
 the body: invalid JSON (`"PARSE"`), a schema mismatch (`"VALIDATION"`), GraphQL errors
@@ -563,8 +566,8 @@ Measured with `size-limit` on the published build of this version (`npm run size
 
 | Import                         | min + gzip | min + brotli |
 | ------------------------------ | ---------: | -----------: |
-| everything (`import * as …`)   |    4.93 KB |      4.47 KB |
-| `import { createGet }` only    |    4.30 KB |              |
+| everything (`import * as …`)   |    5.04 KB |      4.57 KB |
+| `import { createGet }` only    |    4.38 KB |              |
 | `import { RequestError }` only |    0.25 KB |              |
 
 The package is one module with no side effects, so bundlers drop whatever you do not import. The

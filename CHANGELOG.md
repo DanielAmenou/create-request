@@ -4,7 +4,17 @@
 
 ### Fixed
 
+- A request with `withTimeout()` no longer keeps the Node.js process alive when its body is never read. A script or serverless handler that only checked the status or headers of `getResponse()` waited for the full timeout before exiting. The timeout still applies when the body is read.
+- A `ResponseWrapper` returned by a response interceptor can now reuse or pipe the original body (`response.raw.body`). Previously the original body was cancelled, so readers failed with `Response body already consumed`, and a piped body was read without the timeout.
+- An error interceptor that returns a value other than a `RequestError` or a `ResponseWrapper` now fails the request with an `"INTERCEPTOR"` error (the value is in `cause`). Previously the request rejected with that value itself.
+- A URL with credentials (`https://user:pass@host`) now fails with `"VALIDATION"` before the request is sent. Previously it failed with `"NETWORK"`, was retried, and its message included the password. Use `withBasicAuth()` instead.
+- A `ResponseWrapper` created in an interceptor without a URL now takes the URL and method of the request, so errors raised while reading it identify the request.
 - JSDoc examples that did not compile (the ones editors show on hover): `error.data`, `withFetch()` with undici or Next.js, and the `getBody()`, `getJson()` and `getData()` examples of `ResponseWrapper`. `npm run test:types` now compiles every JSDoc example, like the README code blocks.
+
+### Internal
+
+- `attw` and `publint` run in `npm run pack:check` only, so `npm pack --dry-run` and `npm publish --dry-run` work again.
+- Dependabot also updates npm dev dependencies.
 
 ## 2.2.1 — 2026-10-10
 

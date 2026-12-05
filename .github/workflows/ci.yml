@@ -33,7 +33,7 @@ jobs:
       - run: npm run test:coverage
       - run: npm run build
       - run: npm run test:types:node
-      # The build only warns about what attw and publint find; this step fails on it.
+      # attw and publint run here only (not in the build), so that `npm pack --dry-run` works.
       - run: npm run pack:check
       - run: npm run size
       - name: Upload coverage to Codecov
